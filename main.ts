@@ -51,6 +51,10 @@ try {
   process.exitCode = 1;
 }
 
+// MOTHLIGHT: once the hand-in is written, summarise it on stdout so the build
+// log shows what actually went out — game files, screenshots, dossier size.
+if (!process.exitCode) printBuildSummary(out);
+
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
 
 /**
@@ -174,4 +178,53 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
     ...found.map((line) => `  ${line}`),
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
+}
+
+// ---- MOTHLIGHT build summary: written for this entry, not part of the kit ----
+
+/**
+ * Walk `dir` depth-first and tally every regular file below it, adding up
+ * their sizes. Symlinks are skipped rather than followed, so a stray link
+ * can never make the count loop or double-count a file.
+ */
+function tallyTree(dir: string): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const child = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const below = tallyTree(child);
+      files += below.files;
+      bytes += below.bytes;
+    } else if (entry.isFile()) {
+      files += 1;
+      bytes += lstatSync(child).size;
+    }
+  }
+  return { files, bytes };
+}
+
+/**
+ * After dossier.json is written into `outDir`, print one short summary of
+ * the hand-in — how many game files and bytes were copied, how many
+ * screenshots went along, and how big the dossier is — then check the
+ * screenshot set: the brief wants 3 or 4, and the kit caps it at 4, so any
+ * other count means the entry is broken and the run must fail loudly
+ * instead of submitting quietly.
+ */
+function printBuildSummary(outDir: string): void {
+  const game = tallyTree(join(outDir, 'game'));
+  const shots = readdirSync(join(outDir, 'screenshots'), { withFileTypes: true })
+    .filter((entry) => entry.isFile()).length;
+  const dossierBytes = lstatSync(join(outDir, 'dossier.json')).size;
+  console.log(
+    `mothlight build: ${game.files} game files (${game.bytes} bytes), ` +
+      `${shots} screenshots, dossier.json ${dossierBytes} bytes`,
+  );
+  if (shots < 3 || shots > 4) {
+    console.error(
+      `mothlight build: expected 3 or 4 screenshots, found ${shots} — fix screenshots/ and rebuild`,
+    );
+    process.exitCode = 1;
+  }
 }
